@@ -1,0 +1,553 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // Global Hardened Primitives
+    // =========================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(uid) {
+      return isSignedIn() &&
+        request.auth.uid == uid &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateString(val) {
+      return val is string &&
+        val.size() == 10 &&
+        val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidTimeString(val) {
+      return val is string &&
+        val.size() == 5 &&
+        val.matches('^\\d{2}:\\d{2}$');
+    }
+
+    function isValidPaymentMethod(val) {
+      return val is string &&
+        val in ['Tunai', 'Transfer Bank', 'QRIS', 'E-Wallet', 'Kartu Debit', 'Kartu Kredit'];
+    }
+
+    function isValidTagsList(tags) {
+      return tags is list &&
+        tags.size() <= 5 &&
+        (tags.size() == 0 || (tags[0] is string && tags[0].size() >= 1 && tags[0].size() <= 24)) &&
+        (tags.size() <= 1 || (tags[1] is string && tags[1].size() >= 1 && tags[1].size() <= 24)) &&
+        (tags.size() <= 2 || (tags[2] is string && tags[2].size() >= 1 && tags[2].size() <= 24)) &&
+        (tags.size() <= 3 || (tags[3] is string && tags[3].size() >= 1 && tags[3].size() <= 24)) &&
+        (tags.size() <= 4 || (tags[4] is string && tags[4].size() >= 1 && tags[4].size() <= 24));
+    }
+
+    // =========================================================
+    // Entity Validation Blueprints
+    // =========================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'dailyBudgetTarget', 'monthlyBudgetTarget',
+          'currency', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'dailyBudgetTarget', 'monthlyBudgetTarget',
+          'currency', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == request.auth.uid &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 100 &&
+        data.dailyBudgetTarget is number &&
+        data.dailyBudgetTarget >= 0 &&
+        data.dailyBudgetTarget <= 100000000000 &&
+        data.monthlyBudgetTarget is number &&
+        data.monthlyBudgetTarget >= 0 &&
+        data.monthlyBudgetTarget <= 100000000000 &&
+        data.currency == 'IDR' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWallet(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'walletType', 'initialBalance', 'currentBalance',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'name', 'walletType', 'initialBalance', 'currentBalance',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 60 &&
+        data.walletType in ['cash', 'bank', 'ewallet', 'other'] &&
+        data.initialBalance is number &&
+        data.initialBalance >= 0 &&
+        data.initialBalance <= 1000000000000 &&
+        data.currentBalance is number &&
+        data.currentBalance >= -1000000000000 &&
+        data.currentBalance <= 1000000000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'ownerId', 'type', 'amount', 'date', 'time', 'category', 'subcategory',
+          'title', 'paymentMethod', 'walletId', 'walletName', 'notes',
+          'isEssential', 'tags', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'type', 'amount', 'date', 'time', 'category', 'subcategory',
+          'title', 'paymentMethod', 'walletId', 'walletName', 'notes',
+          'isEssential', 'tags', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        data.type in ['expense', 'income'] &&
+        data.amount is number &&
+        data.amount > 0 &&
+        data.amount <= 100000000000 &&
+        isValidDateString(data.date) &&
+        isValidTimeString(data.time) &&
+        data.category is string &&
+        data.category.size() >= 1 &&
+        data.category.size() <= 50 &&
+        data.subcategory is string &&
+        data.subcategory.size() <= 60 &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 100 &&
+        isValidPaymentMethod(data.paymentMethod) &&
+        isValidId(data.walletId) &&
+        data.walletName is string &&
+        data.walletName.size() <= 60 &&
+        data.notes is string &&
+        data.notes.size() <= 500 &&
+        data.isEssential is bool &&
+        isValidTagsList(data.tags) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDebt(data) {
+      return data.keys().hasAll([
+          'ownerId', 'direction', 'counterparty', 'title', 'principalAmount',
+          'interestRate', 'totalDue', 'paidAmount', 'remainingAmount',
+          'installmentCount', 'startDate', 'dueDate', 'status', 'priority',
+          'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'direction', 'counterparty', 'title', 'principalAmount',
+          'interestRate', 'totalDue', 'paidAmount', 'remainingAmount',
+          'installmentCount', 'startDate', 'dueDate', 'status', 'priority',
+          'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        data.direction in ['payable', 'receivable'] &&
+        data.counterparty is string &&
+        data.counterparty.size() >= 1 &&
+        data.counterparty.size() <= 80 &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 100 &&
+        data.principalAmount is number &&
+        data.principalAmount > 0 &&
+        data.principalAmount <= 100000000000 &&
+        data.interestRate is number &&
+        data.interestRate >= 0 &&
+        data.interestRate <= 1000 &&
+        data.totalDue is number &&
+        data.totalDue >= data.principalAmount &&
+        data.totalDue <= 1000000000000 &&
+        data.paidAmount is number &&
+        data.paidAmount >= 0 &&
+        data.paidAmount <= data.totalDue &&
+        data.remainingAmount is number &&
+        data.remainingAmount >= 0 &&
+        data.remainingAmount == data.totalDue - data.paidAmount &&
+        data.installmentCount is int &&
+        data.installmentCount >= 1 &&
+        data.installmentCount <= 600 &&
+        isValidDateString(data.startDate) &&
+        isValidDateString(data.dueDate) &&
+        data.status in ['active', 'partial', 'paid'] &&
+        ((data.remainingAmount == 0 && data.status == 'paid') ||
+         (data.remainingAmount > 0 && data.paidAmount == 0 && data.status == 'active') ||
+         (data.remainingAmount > 0 && data.paidAmount > 0 && data.status == 'partial')) &&
+        data.priority in ['high', 'medium', 'low'] &&
+        data.notes is string &&
+        data.notes.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDebtPayment(data, debtId) {
+      return data.keys().hasAll([
+          'ownerId', 'debtId', 'amount', 'date', 'paymentMethod',
+          'notes', 'linkedTransactionId', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'debtId', 'amount', 'date', 'paymentMethod',
+          'notes', 'linkedTransactionId', 'createdAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        data.debtId == debtId &&
+        isValidId(data.debtId) &&
+        data.amount is number &&
+        data.amount > 0 &&
+        data.amount <= 100000000000 &&
+        isValidDateString(data.date) &&
+        isValidPaymentMethod(data.paymentMethod) &&
+        data.notes is string &&
+        data.notes.size() <= 300 &&
+        isValidId(data.linkedTransactionId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPublicMonitor(data, monitorId) {
+      return data.keys().hasAll([
+          'ownerId', 'accountTitle', 'isPublic', 'dailyBudgetTarget',
+          'monthlyBudgetTarget', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'accountTitle', 'isPublic', 'dailyBudgetTarget',
+          'monthlyBudgetTarget', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == monitorId &&
+        isValidId(data.ownerId) &&
+        data.accountTitle is string &&
+        data.accountTitle.size() >= 1 &&
+        data.accountTitle.size() <= 80 &&
+        data.isPublic is bool &&
+        data.dailyBudgetTarget is number &&
+        data.dailyBudgetTarget >= 0 &&
+        data.dailyBudgetTarget <= 100000000000 &&
+        data.monthlyBudgetTarget is number &&
+        data.monthlyBudgetTarget >= 0 &&
+        data.monthlyBudgetTarget <= 100000000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================
+    // Collection Match Blocks (Owner Private Ledger)
+    // =========================================================
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'dailyBudgetTarget', 'monthlyBudgetTarget', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /wallets/{walletId} {
+      allow get: if isSignedIn() && isValidId(walletId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        isValidId(walletId) &&
+        isValidWallet(incoming()) &&
+        request.auth.token.email_verified == true &&
+        incoming().currentBalance == incoming().initialBalance &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(walletId) &&
+        isValidWallet(incoming()) &&
+        request.auth.token.email_verified == true &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'walletType', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['currentBalance', 'updatedAt'])
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(walletId) &&
+        existing().ownerId == request.auth.uid;
+    }
+
+    match /transactions/{transactionId} {
+      allow get: if isSignedIn() && isValidId(transactionId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        isValidId(transactionId) &&
+        isValidTransaction(incoming()) &&
+        request.auth.token.email_verified == true &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().walletId == 'none' ||
+          (
+            exists(/databases/$(database)/documents/wallets/$(incoming().walletId)) &&
+            get(/databases/$(database)/documents/wallets/$(incoming().walletId)).data.ownerId == request.auth.uid
+          )
+        );
+      allow update: if isSignedIn() &&
+        isValidId(transactionId) &&
+        isValidTransaction(incoming()) &&
+        request.auth.token.email_verified == true &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'type', 'amount', 'date', 'time', 'category', 'subcategory',
+          'title', 'paymentMethod', 'walletId', 'walletName', 'notes',
+          'isEssential', 'tags', 'updatedAt'
+        ]) &&
+        (
+          incoming().walletId == 'none' ||
+          (
+            exists(/databases/$(database)/documents/wallets/$(incoming().walletId)) &&
+            get(/databases/$(database)/documents/wallets/$(incoming().walletId)).data.ownerId == request.auth.uid
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(transactionId) &&
+        existing().ownerId == request.auth.uid;
+    }
+
+    match /debts/{debtId} {
+      allow get: if isSignedIn() && isValidId(debtId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        isValidId(debtId) &&
+        isValidDebt(incoming()) &&
+        request.auth.token.email_verified == true &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(debtId) &&
+        isValidDebt(incoming()) &&
+        request.auth.token.email_verified == true &&
+        existing().ownerId == request.auth.uid &&
+        existing().status != 'paid' &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            incoming().paidAmount > existing().paidAmount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'paidAmount', 'remainingAmount', 'status', 'updatedAt'
+            ])
+          ) ||
+          (
+            incoming().paidAmount == existing().paidAmount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'direction', 'counterparty', 'title', 'principalAmount',
+              'interestRate', 'totalDue', 'remainingAmount', 'installmentCount',
+              'startDate', 'dueDate', 'status', 'priority', 'notes', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(debtId) &&
+        existing().ownerId == request.auth.uid;
+
+      match /payments/{paymentId} {
+        allow get: if isSignedIn() &&
+          isValidId(debtId) &&
+          isValidId(paymentId) &&
+          existing().ownerId == request.auth.uid &&
+          get(/databases/$(database)/documents/debts/$(debtId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() &&
+          existing().ownerId == request.auth.uid &&
+          get(/databases/$(database)/documents/debts/$(debtId)).data.ownerId == request.auth.uid;
+        allow create: if isSignedIn() &&
+          isValidId(debtId) &&
+          isValidId(paymentId) &&
+          isValidDebtPayment(incoming(), debtId) &&
+          request.auth.token.email_verified == true &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/debts/$(debtId)) &&
+          get(/databases/$(database)/documents/debts/$(debtId)).data.ownerId == request.auth.uid &&
+          get(/databases/$(database)/documents/debts/$(debtId)).data.status != 'paid' &&
+          getAfter(/databases/$(database)/documents/debts/$(debtId)).data.paidAmount ==
+            get(/databases/$(database)/documents/debts/$(debtId)).data.paidAmount + incoming().amount &&
+          getAfter(/databases/$(database)/documents/debts/$(debtId)).data.updatedAt == request.time;
+        allow update: if false;
+        allow delete: if isSignedIn() &&
+          isValidId(debtId) &&
+          isValidId(paymentId) &&
+          existing().ownerId == request.auth.uid &&
+          get(/databases/$(database)/documents/debts/$(debtId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    // =========================================================
+    // Public Read-Only Monitoring Mirror (Opt-in per account)
+    // =========================================================
+
+    match /monitors/{monitorId} {
+      allow get: if isValidId(monitorId) && (
+        existing().isPublic == true ||
+        (isSignedIn() && existing().ownerId == request.auth.uid)
+      );
+      allow list: if existing().isPublic == true ||
+        (isSignedIn() && existing().ownerId == request.auth.uid);
+      allow create: if isVerifiedOwner(monitorId) &&
+        isValidId(monitorId) &&
+        isValidPublicMonitor(incoming(), monitorId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(monitorId) &&
+        isValidId(monitorId) &&
+        isValidPublicMonitor(incoming(), monitorId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'accountTitle', 'isPublic', 'dailyBudgetTarget', 'monthlyBudgetTarget', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() &&
+        isValidId(monitorId) &&
+        existing().ownerId == request.auth.uid;
+
+      match /wallets/{walletId} {
+        allow get: if isValidId(monitorId) && isValidId(walletId) && (
+          get(/databases/$(database)/documents/monitors/$(monitorId)).data.isPublic == true ||
+          (isSignedIn() && existing().ownerId == request.auth.uid)
+        );
+        allow list: if get(/databases/$(database)/documents/monitors/$(monitorId)).data.isPublic == true ||
+          (isSignedIn() && existing().ownerId == request.auth.uid);
+        allow create: if isVerifiedOwner(monitorId) &&
+          isValidId(monitorId) &&
+          isValidId(walletId) &&
+          isValidWallet(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/monitors/$(monitorId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedOwner(monitorId) &&
+          isValidId(monitorId) &&
+          isValidId(walletId) &&
+          isValidWallet(incoming()) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'walletType', 'initialBalance', 'currentBalance', 'updatedAt'
+          ]) &&
+          get(/databases/$(database)/documents/monitors/$(monitorId)).data.ownerId == request.auth.uid;
+        allow delete: if isSignedIn() &&
+          isValidId(monitorId) &&
+          isValidId(walletId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      match /transactions/{transactionId} {
+        allow get: if isValidId(monitorId) && isValidId(transactionId) && (
+          get(/databases/$(database)/documents/monitors/$(monitorId)).data.isPublic == true ||
+          (isSignedIn() && existing().ownerId == request.auth.uid)
+        );
+        allow list: if get(/databases/$(database)/documents/monitors/$(monitorId)).data.isPublic == true ||
+          (isSignedIn() && existing().ownerId == request.auth.uid);
+        allow create: if isVerifiedOwner(monitorId) &&
+          isValidId(monitorId) &&
+          isValidId(transactionId) &&
+          isValidTransaction(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/monitors/$(monitorId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedOwner(monitorId) &&
+          isValidId(monitorId) &&
+          isValidId(transactionId) &&
+          isValidTransaction(incoming()) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'type', 'amount', 'date', 'time', 'category', 'subcategory',
+            'title', 'paymentMethod', 'walletId', 'walletName', 'notes',
+            'isEssential', 'tags', 'updatedAt'
+          ]) &&
+          get(/databases/$(database)/documents/monitors/$(monitorId)).data.ownerId == request.auth.uid;
+        allow delete: if isSignedIn() &&
+          isValidId(monitorId) &&
+          isValidId(transactionId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      match /debts/{debtId} {
+        allow get: if isValidId(monitorId) && isValidId(debtId) && (
+          get(/databases/$(database)/documents/monitors/$(monitorId)).data.isPublic == true ||
+          (isSignedIn() && existing().ownerId == request.auth.uid)
+        );
+        allow list: if get(/databases/$(database)/documents/monitors/$(monitorId)).data.isPublic == true ||
+          (isSignedIn() && existing().ownerId == request.auth.uid);
+        allow create: if isVerifiedOwner(monitorId) &&
+          isValidId(monitorId) &&
+          isValidId(debtId) &&
+          isValidDebt(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/monitors/$(monitorId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedOwner(monitorId) &&
+          isValidId(monitorId) &&
+          isValidId(debtId) &&
+          isValidDebt(incoming()) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'direction', 'counterparty', 'title', 'principalAmount',
+            'interestRate', 'totalDue', 'paidAmount', 'remainingAmount',
+            'installmentCount', 'startDate', 'dueDate', 'status',
+            'priority', 'notes', 'updatedAt'
+          ]) &&
+          get(/databases/$(database)/documents/monitors/$(monitorId)).data.ownerId == request.auth.uid;
+        allow delete: if isSignedIn() &&
+          isValidId(monitorId) &&
+          isValidId(debtId) &&
+          existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

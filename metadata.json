@@ -1,0 +1,6 @@
+{
+  "name": "KasHarian — Manajemen Keuangan Harian",
+  "description": "Aplikasi pencatatan dan manajemen keuangan harian secara rinci meliputi pengeluaran, pendapatan, dompet kas, serta hutang dan piutang.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
