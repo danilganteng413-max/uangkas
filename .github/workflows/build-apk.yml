@@ -31,8 +31,9 @@ jobs:
       - name: Setup Capacitor Android
         run: |
           npm install --legacy-peer-deps --no-save @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
-          if [ ! -f capacitor.config.ts ] && [ ! -f capacitor.config.json ]; then
-            npx cap init "KasHarian" "id.kasharian.app" --web-dir dist
+          rm -f capacitor.config.ts
+          if [ ! -f capacitor.config.json ]; then
+            printf '{\n  "appId": "id.kasharian.app",\n  "appName": "KasHarian",\n  "webDir": "dist",\n  "server": {\n    "androidScheme": "https"\n  }\n}\n' > capacitor.config.json
           fi
           if [ ! -d android ]; then
             npx cap add android
@@ -41,9 +42,12 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
