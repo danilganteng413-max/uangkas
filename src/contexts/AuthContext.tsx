@@ -66,10 +66,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, provider);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal masuk dengan Google.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('Proses masuk dibatalkan atau terhalang popup browser. Silakan coba lagi.');
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        setAuthError('Popup login diblokir oleh browser. Izinkan popup untuk situs ini lalu coba lagi.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `Domain (${window.location.hostname}) belum terdaftar di Authorized Domains Firebase Authentication.`
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('Koneksi internet bermasalah saat mencoba masuk. Periksa jaringan Anda.');
+      } else {
+        const msg = err instanceof Error ? err.message : 'Gagal masuk dengan Google.';
+        setAuthError(`Gagal masuk (${code || 'auth'}): ${msg}`);
       }
     } finally {
       setSigningIn(false);

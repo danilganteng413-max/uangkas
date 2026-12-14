@@ -424,8 +424,8 @@ service cloud.firestore {
 
     match /monitors/{monitorId} {
       allow get: if isValidId(monitorId) && (
-        existing().isPublic == true ||
-        (isSignedIn() && existing().ownerId == request.auth.uid)
+        (isSignedIn() && request.auth.uid == monitorId) ||
+        (resource != null && existing().isPublic == true)
       );
       allow list: if existing().isPublic == true ||
         (isSignedIn() && existing().ownerId == request.auth.uid);
